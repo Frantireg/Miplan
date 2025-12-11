@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gestión Comercial - Equipo de Ventas</title>
+    <!-- Estilos (Bootstrap) -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <!-- Iconos -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Vue.js (Framework) -->
+    <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+    <!-- Librería de Cifrado (CryptoJS) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
+
+    <style>
+        body { background-color: #f4f6f9; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        .login-container { max-width: 400px; margin: 100px auto; padding: 30px; background: white; border-radius: 10px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+        .nav-tabs .nav-link.active { background-color: #0d6efd; color: white; border-color: #0d6efd; }
+        .nav-tabs .nav-link { color: #495057; font-weight: 600; }
+        .card-agent { transition: transform 0.2s; cursor: pointer; }
+        .card-agent:hover { transform: translateY(-3px); box-shadow: 0 4px 8px rgba(0,0,0,0.1); }
+        .task-card { border-left: 5px solid #ccc; background: white; margin-bottom: 10px; padding: 10px; border-radius: 5px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+        .task-done { border-left-color: #198754; background-color: #f8fff9; text-decoration: line-through; color: #6c757d; }
+        .task-pending { border-left-color: #ffc107; }
+        .task-expired { border-left-color: #dc3545; background-color: #fff5f5; }
+        .badge-outlier { background-color: #dc3545; color: white; font-size: 0.7em; padding: 3px 6px; border-radius: 4px; }
+        .sidebar-stats { font-size: 0.9em; background: #e9ecef; padding: 10px; border-radius: 5px; margin-bottom: 10px; }
+    </style>
+</head>
+<body>
+
+<div id="app">
+    <!-- PANTALLA DE LOGIN -->
+    <div v-if="!isAuthenticated" class="container">
+        <div class="login-container">
+            <h3 class="text-center mb-4">Gestión de Equipo</h3>
+            <div class="mb-3">
+                <label class="form-label">Usuario</label>
+                <input type="text" class="form-control" v-model="loginForm.user">
+            </div>
+            <div class="mb-3">
+                <label class="form-label">Contraseña</label>
+                <input type="password" class="form-control" v-model="loginForm.pass">
+            </div>
+            <div v-if="loginError" class="alert alert-danger">{{ loginError }}</div>
+            <button @click="attemptLogin" class="btn btn-primary w-100">Acceder</button>
+            <small class="text-muted d-block mt-3 text-center" style="font-size: 0.8rem">
+                <i class="fas fa-lock"></i> Datos cifrados localmente
+            </small>
+        </div>
+    </div>
+
+    <!-- APLICACIÓN PRINCIPAL -->
+    <div v-else class="container-fluid mt-4">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <h2><i class="fas fa-users-cog"></i> Panel de Control - {{ nombreMesActual }}</h2>
+            <div>
+                <button class="btn btn-outline-secondary me-2" @click="cambiarMes(-1)"><i class="fas fa-chevron-left"></i> Anterior</button>
+                <button class="btn btn-outline-secondary me-2" @click="cambiarMes(1)">Siguiente <i class="fas fa-chevron-right"></i></button>
+                <button class="btn btn-danger btn-sm" @click="logout"><i class="fas fa-sign-out-alt"></i> Salir</button>
+            </div>
+        </div>
+
+        <!-- PESTAÑAS -->
+        <ul class="nav nav-tabs mb-4">
+            <li class="nav-item">
+                <a class="nav-link" :class="{active: currentTab === 'dashboard'}" href="#" @click.prevent="currentTab = 'dashboard'">
+                    <i class="fas fa-tasks"></i> Gestión Semanal
+                </a>
+            </li>
+            <li class="nav-item">
+                <a class="nav-link" :class="{active: currentTab === 'team'}" href="#" @click.prevent="currentTab = 'team'">
+                    <i class="fas fa-users"></i> Equipo
+                </a>
+            </li>
+            <li class="nav-item">
+                <a class="nav-link" :class="{active: currentTab === 'history'}" href="#" @click.prevent="currentTab = 'history'">
+                    <i class="fas fa-chart-line"></i> Histórico y Datos
+                </a>
+            </li>
+        </ul>
+
+        <!-- CONTENIDO: GESTIÓN SEMANAL -->
+        <div v-if="currentTab === 'dashboard'">
+            <div class="row">
+                <div class="col-md-12 mb-3">
+                    <div class="alert alert-info">
+                        <strong>Semana {{ currentWeek }} del mes.</strong> 
+                        <span v-if="currentWeek === 1">Semana de MPR. No se requieren monitorizaciones ni coachings (salvo excepciones).</span>
+                        <span v-else>Semana operativa (Monitorizaciones y Coachings activos).</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="row">
+                <div class="col-md-4" v-for="agent in activeAgents" :key="agent.id">
+                    <div class="card mb-3 shadow-sm">
+                        <div class="card-header d-flex justify-content-between align-items-center bg-light">
+                            <strong>{{ agent.name }} ({{ agent.code }})</strong>
+                            <span v-if="isOutlier(agent.id)" class="badge-outlier">OUTLIER</span>
+                        </div>
+                        <div class="card-body p-2">
+                            <!-- Lista de Tareas -->
+                            <div v-for="task in getAgentTasks(agent.id)" :key="task.id" 
+                                 class="task-card d-flex justify-content-between align-items-center"
+                                 :class="{'task-done': task.completed, 'task-pending': !task.completed}">
+                                
+                                <div>
+                                    <div class="fw-bold">{{ task.type }}</div>
+                                    <small class="text-muted" v-if="!task.completed">Planificado: Semana {{ task.week }}</small>
+                                    <small class="text-success" v-else>Hecho: {{ formatDate(task.completedDate) }}</small>
+                                </div>
+
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" 
+                                           :checked="task.completed" 
+                                           @change="toggleTask(task)"
+                                           style="transform: scale(1.3);">
+                                </div>
+                            </div>
+                            <div v-if="getAgentTasks(agent.id).length === 0" class="text-center text-muted py-3">
+                                No hay tareas pendientes esta semana.
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- CONTENIDO: EQUIPO -->
+        <div v-if="currentTab === 'team'">
+            <div class="row mb-3">
+                <div class="col-md-12">
+                    <button class="btn btn-success" @click="showAddAgentModal = true"><i class="fas fa-plus"></i> Añadir Nuevo Agente</button>
+                </div>
+            </div>
+            
+            <div class="row">
+                <div class="col-md-3 mb-3" v-for="agent in agents" :key="agent.id">
+                    <div class="card card-agent h-100" @click="openAgentProfile(agent)">
+                        <div class="card-body text-center">
+                            <div class="avatar mb-2">
+                                <i class="fas fa-user-circle fa-3x text-secondary"></i>
+                            </div>
+                            <h5 class="card-title">{{ agent.name }}</h5>
+                            <p class="card-text text-muted">Código: {{ agent.code }}</p>
+                            <span class="badge" :class="agent.active ? 'bg-success' : 'bg-secondary'">{{ agent.active ? 'Activo' : 'Inactivo' }}</span>
+                            <p class="mt-2"><small>{{ agent.campaign }}</small></p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- CONTENIDO: HISTÓRICO -->
+        <div v-if="currentTab === 'history'">
+            <div class="card">
+                <div class="card-header">Introducción de Datos Mensuales y Control de Outliers</div>
+                <div class="card-body">
+                    <div class="table-responsive">
+                        <table class="table table-hover table-bordered">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Agente</th>
+                                    <th>Campaña</th>
+                                    <th>Es Outlier (Este Mes)</th>
+                                    <th>Ventas/Hora</th>
+                                    <th>% SVA</th>
+                                    <th>% T. Efectivo</th>
+                                    <th>Cuartil</th>
+                                    <th>Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="agent in activeAgents" :key="agent.id">
+                                    <td>{{ agent.name }}</td>
+                                    <td>{{ agent.campaign }}</td>
+                                    <td class="text-center">
+                                        <div class="form-check form-switch d-flex justify-content-center">
+                                            <input class="form-check-input" type="checkbox" 
+                                                   :checked="isOutlier(agent.id)" 
+                                                   @change="toggleOutlier(agent.id)">
+                                        </div>
+                                    </td>
+                                    <!-- Inputs para datos del mes actual -->
+                                    <td><input type="number" step="0.01" class="form-control form-control-sm" v-model="getCurrentMonthData(agent.id).salesPerHour"></td>
+                                    <td><input type="number" step="0.01" class="form-control form-control-sm" v-model="getCurrentMonthData(agent.id).sva"></td>
+                                    <td><input type="number" step="0.01" class="form-control form-control-sm" v-model="getCurrentMonthData(agent.id).effectiveTime"></td>
+                                    <td>
+                                        <select class="form-select form-select-sm" v-model="getCurrentMonthData(agent.id).quartile">
+                                            <option value="1">Q1</option>
+                                            <option value="2">Q2</option>
+                                            <option value="3">Q3</option>
+                                            <option value="4">Q4</option>
+                                        </select>
+                                    </td>
+                                    <td>
+                                        <button class="btn btn-primary btn-sm" @click="saveMonthData(agent.id)"><i class="fas fa-save"></i></button>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="alert alert-warning mt-2">
+                        <i class="fas fa-info-circle"></i> Marca "Es Outlier" para activar los coachings semanales automáticamente para ese agente en este mes. Dale al botón de guardar (disco) para confirmar los datos numéricos.
+                    </div>
+                </div>
+            </div>
+            
+            <div class="card mt-4">
+                <div class="card-header">Historial de Incumplimientos (Tareas no realizadas)</div>
+                <div class="card-body">
+                     <ul class="list-group">
+                        <li class="list-group-item list-group-item-danger" v-for="fail in failedTasks" :key="fail.id">
+                            <strong>{{ fail.date }}</strong> - {{ getAgentName(fail.agentId) }}: No se realizó <u>{{ fail.type }}</u> (Planificado para semana {{ fail.week }})
+                        </li>
+                        <li v-if="failedTasks.length === 0" class="list-group-item text-muted">No hay registros de incumplimiento.</li>
+                     </ul>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL AÑADIR AGENTE -->
+    <div v-if="showAddAgentModal" class="modal d-block" style="background: rgba(0,0,0,0.5)">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Nuevo Agente</h5>
+                    <button type="button" class="btn-close" @click="showAddAgentModal = false"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label>Nombre</label>
+                        <input type="text" class="form-control" v-model="newAgent.name">
+                    </div>
+                    <div class="mb-3">
+                        <label>Código</label>
+                        <input type="text" class="form-control" v-model="newAgent.code">
+                    </div>
+                    <div class="mb-3">
+                        <label>Campaña</label>
+                        <select class="form-select" v-model="newAgent.campaign">
+                            <option value="QC">QC</option>
+                            <option value="CAPTACION">CAPTACION</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button class="btn btn-secondary" @click="showAddAgentModal = false">Cancelar</button>
+                    <button class="btn btn-primary" @click="addAgent">Guardar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL DETALLE AGENTE -->
+    <div v-if="selectedAgent" class="modal d-block" style="background: rgba(0,0,0,0.5)">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Ficha: {{ selectedAgent.name }}</h5>
+                    <button type="button" class="btn-close" @click="selectedAgent = null"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="row">
+                        <div class="col-md-6">
+                             <p><strong>Código:</strong> {{ selectedAgent.code }}</p>
+                             <p><strong>Campaña:</strong> {{ selectedAgent.campaign }}</p>
+                             <p><strong>Estado:</strong> {{ selectedAgent.active ? 'Activo' : 'Baja' }}</p>
+                             <button class="btn btn-sm btn-outline-danger" @click="toggleAgentStatus(selectedAgent)">
+                                {{ selectedAgent.active ? 'Dar de Baja' : 'Reactivar' }}
+                             </button>
+                        </div>
+                        <div class="col-md-6">
+                            <h6>Histórico Rápido (Últimos 3 meses)</h6>
+                            <table class="table table-sm text-center" style="font-size:0.8em">
+                                <thead><tr><th>Mes</th><th>V/H</th><th>SVA</th><th>Q</th></tr></thead>
+                                <tbody>
+                                    <tr v-for="h in getAgentHistory(selectedAgent.id).slice(0,3)" :key="h.monthId">
+                                        <td>{{ h.monthId }}</td>
+                                        <td>{{ h.salesPerHour }}</td>
+                                        <td>{{ h.sva }}%</td>
+                                        <td>Q{{ h.quartile }}</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+</div>
+
+<script>
+    const { createApp } = Vue;
+
+    createApp({
+        data() {
+            return {
+                isAuthenticated: false,
+                loginForm: { user: '', pass: '' },
+                loginError: '',
+                encryptionKey: '', // Se deriva de la contraseña
+                
+                // Estado de la App
+                currentTab: 'dashboard',
+                currentDate: new Date(),
+                showAddAgentModal: false,
+                selectedAgent: null,
+
+                // Datos Base
+                agents: [], // { id, name, code, campaign, active: true }
+                tasks: [],  // { id, agentId, type, monthId, week, completed, completedDate }
+                monthlyData: [], // { agentId, monthId, isOutlier, salesPerHour, sva, effectiveTime, quartile }
+                failedTasks: [], // { agentId, type, week, date, monthId }
+                
+                newAgent: { name: '', code: '', campaign: 'QC' }
+            }
+        },
+        computed: {
+            nombreMesActual() {
+                const options = { month: 'long', year: 'numeric' };
+                return this.currentDate.toLocaleDateString('es-ES', options).toUpperCase();
+            },
+            currentMonthId() {
+                // Formato YYYY-MM para identificar meses
+                return this.currentDate.getFullYear() + '-' + (this.currentDate.getMonth() + 1).toString().padStart(2, '0');
+            },
+            currentWeek() {
+                // Cálculo simple de semana (1 a 4 aprox) basado en el día del mes
+                const day = this.currentDate.getDate();
+                if (day <= 7) return 1;
+                if (day <= 14) return 2;
+                if (day <= 21) return 3;
+                return 4; // Simplificado para gestión mensual de 4 bloques
+            },
+            activeAgents() {
+                return this.agents.filter(a => a.active);
+            }
+        },
+        methods: {
+            // --- SEGURIDAD Y LOGIN ---
+            attemptLogin() {
+                const u = "Franti";
+                const p = "Enero.20262026*";
+                
+                if (this.loginForm.user === u && this.loginForm.pass === p) {
+                    this.encryptionKey = p; // Usamos la contraseña como llave
+                    this.isAuthenticated = true;
+                    this.loadData();
+                    this.checkMonthTransition(); // Verificar si cambió el mes y cerrar tareas viejas
+                } else {
+                    this.loginError = "Usuario o contraseña incorrectos";
+                }
+            },
+            logout() {
+                this.saveData();
+                this.isAuthenticated = false;
+                this.loginForm.pass = '';
+                location.reload();
+            },
+
+            // --- GESTIÓN DE DATOS (Persistencia + Cifrado) ---
+            saveData() {
+                if (!this.isAuthenticated) return;
+                const db = {
+                    agents: this.agents,
+                    tasks: this.tasks,
+                    monthlyData: this.monthlyData,
+                    failedTasks: this.failedTasks
+                };
+                // Cifrar
+                const encrypted = CryptoJS.AES.encrypt(JSON.stringify(db), this.encryptionKey).toString();
+                localStorage.setItem('salesTeamApp_DB', encrypted);
+            },
+            loadData() {
+                const encrypted = localStorage.getItem('salesTeamApp_DB');
+                if (encrypted) {
+                    try {
+                        const bytes = CryptoJS.AES.decrypt(encrypted, this.encryptionKey);
+                        const decryptedData = JSON.parse(bytes.toString(CryptoJS.enc.Utf8));
+                        
+                        this.agents = decryptedData.agents || [];
+                        this.tasks = decryptedData.tasks || [];
+                        this.monthlyData = decryptedData.monthlyData || [];
+                        this.failedTasks = decryptedData.failedTasks || [];
+                    } catch (e) {
+                        console.error("Error al descifrar. Posiblemente contraseña cambiada o datos corruptos.");
+                        // Si falla, iniciamos en blanco pero seguros
+                    }
+                }
+                // Generar tareas para el mes actual si no existen
+                this.generateMonthlyTasks(); 
+            },
+
+            // --- LÓGICA DE NEGOCIO ---
+            generateMonthlyTasks() {
+                // Se ejecuta al cargar o cambiar de mes
+                this.activeAgents.forEach(agent => {
+                    const mId = this.currentMonthId;
+                    const outlier = this.isOutlier(agent.id);
+                    
+                    // Tipos de tareas requeridas
+                    const required = [];
+
+                    // 1. MPR (Semana 1)
+                    required.push({ type: 'MPR', week: 1 });
+
+                    // 2. CEDP (Semana 2 por defecto, flexible)
+                    required.push({ type: 'CEDP', week: 2 });
+
+                    // 3. Coaching
+                    if (outlier) {
+                        // Si es outlier: Semanas 2, 3, 4
+                        required.push({ type: 'Coaching (Outlier)', week: 2 });
+                        required.push({ type: 'Coaching (Outlier)', week: 3 });
+                        required.push({ type: 'Coaching (Outlier)', week: 4 });
+                    } else {
+                        // Normal: 1 al mes (Semana 3 por defecto)
+                        required.push({ type: 'Coaching', week: 3 });
+                    }
+
+                    // 4. Monitorización
+                    // Semanas 2, 3, 4 (No se hace la 1)
+                    required.push({ type: 'Monitorización', week: 2 });
+                    required.push({ type: 'Monitorización', week: 3 });
+                    required.push({ type: 'Monitorización', week: 4 });
+
+                    // Crear tareas si no existen ya para este agente/mes/tipo/semana
+                    required.forEach(req => {
+                        const exists = this.tasks.find(t => 
+                            t.agentId === agent.id && 
+                            t.monthId === mId && 
+                            t.type === req.type && 
+                            t.week === req.week
+                        );
+
+                        if (!exists) {
+                            this.tasks.push({
+                                id: Date.now() + Math.random(),
+                                agentId: agent.id,
+                                type: req.type,
+                                monthId: mId,
+                                week: req.week,
+                                completed: false,
+                                completedDate: null
+                            });
+                        }
+                    });
+                });
+            },
+
+            getAgentTasks(agentId) {
+                // Filtro inteligente:
+                // Muestra tareas de la semana actual.
+                // TAMBIÉN muestra tareas de semanas anteriores del mismo mes si NO están completas (arrastre).
+                return this.tasks.filter(t => {
+                    if (t.agentId !== agentId) return false;
+                    if (t.monthId !== this.currentMonthId) return false;
+                    
+                    // Si está completa, solo mostrar si es de esta semana (o dejarla para historial)
+                    // Aquí la lógica: Mostrar si es de esta semana, O si es anterior y está pendiente
+                    if (t.week === this.currentWeek) return true;
+                    if (t.week < this.currentWeek && !t.completed) return true;
+                    
+                    return false;
+                }).sort((a,b) => a.week - b.week);
+            },
+
+            toggleTask(task) {
+                task.completed = !task.completed;
+                task.completedDate = task.completed ? new Date().toISOString() : null;
+                this.saveData();
+            },
+
+            // --- CONTROL DE OUTLIERS Y DATOS ---
+            isOutlier(agentId) {
+                const record = this.monthlyData.find(d => d.agentId === agentId && d.monthId === this.currentMonthId);
+                return record ? record.isOutlier : false;
+            },
+            
+            toggleOutlier(agentId) {
+                let record = this.getOrCreateMonthRecord(agentId);
+                record.isOutlier = !record.isOutlier;
+                // Al cambiar estado de outlier, regeneramos tareas para reflejar los coachings extra
+                this.generateMonthlyTasks(); 
+                this.saveData();
+            },
+
+            getOrCreateMonthRecord(agentId) {
+                let record = this.monthlyData.find(d => d.agentId === agentId && d.monthId === this.currentMonthId);
+                if (!record) {
+                    record = {
+                        agentId: agentId,
+                        monthId: this.currentMonthId,
+                        isOutlier: false,
+                        salesPerHour: 0,
+                        sva: 0,
+                        effectiveTime: 0,
+                        quartile: 1
+                    };
+                    this.monthlyData.push(record);
+                }
+                return record;
+            },
+
+            getCurrentMonthData(agentId) {
+                return this.getOrCreateMonthRecord(agentId);
+            },
+            
+            saveMonthData(agentId) {
+                // Simplemente activamos guardado, los v-model ya actualizaron el objeto
+                this.saveData();
+                alert("Datos guardados correctamente.");
+            },
+
+            // --- CIERRE DE MES ---
+            checkMonthTransition() {
+                // Esta función busca tareas de meses ANTERIORES al actual que estén pendientes
+                // y las mueve al registro de "Incumplimientos"
+                const currentM = this.currentMonthId;
+                
+                // Tareas viejas no completadas
+                const oldTasks = this.tasks.filter(t => t.monthId < currentM && !t.completed);
+                
+                if (oldTasks.length > 0) {
+                    oldTasks.forEach(t => {
+                        this.failedTasks.push({
+                            id: Date.now() + Math.random(),
+                            agentId: t.agentId,
+                            type: t.type,
+                            week: t.week,
+                            monthId: t.monthId,
+                            date: new Date().toLocaleDateString()
+                        });
+                        // Marcamos la tarea como "procesada" o la borramos para que no salga más
+                        // Simplemente las filtramos fuera del array principal
+                    });
+                    
+                    // Actualizamos array de tareas quitando las viejas pendientes
+                    this.tasks = this.tasks.filter(t => !(t.monthId < currentM && !t.completed));
+                    this.saveData();
+                    alert("Se ha detectado un cambio de mes. Las tareas pendientes del mes anterior se han archivado como incumplimientos.");
+                }
+            },
+
+            // --- UTILIDADES ---
+            cambiarMes(delta) {
+                const newDate = new Date(this.currentDate);
+                newDate.setMonth(newDate.getMonth() + delta);
+                this.currentDate = newDate;
+                this.generateMonthlyTasks();
+            },
+            addAgent() {
+                if(this.newAgent.name && this.newAgent.code) {
+                    this.agents.push({
+                        id: Date.now(),
+                        name: this.newAgent.name,
+                        code: this.newAgent.code,
+                        campaign: this.newAgent.campaign,
+                        active: true
+                    });
+                    this.showAddAgentModal = false;
+                    this.newAgent = { name: '', code: '', campaign: 'QC' };
+                    this.generateMonthlyTasks();
+                    this.saveData();
+                }
+            },
+            openAgentProfile(agent) {
+                this.selectedAgent = agent;
+            },
+            toggleAgentStatus(agent) {
+                agent.active = !agent.active;
+                this.saveData();
+            },
+            getAgentName(id) {
+                const a = this.agents.find(x => x.id === id);
+                return a ? a.name : 'Desconocido';
+            },
+            formatDate(isoDate) {
+                if(!isoDate) return '';
+                return new Date(isoDate).toLocaleDateString();
+            },
+            getAgentHistory(agentId) {
+                return this.monthlyData.filter(d => d.agentId === agentId).sort((a,b) => b.monthId.localeCompare(a.monthId));
+            }
+        }
+    }).mount('#app');
+</script>
+
+</body>
+</html>
